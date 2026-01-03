@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reporting App Prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;font-family:'Roboto',sans-serif}body{margin:0;background:#f9f9f9}header{background:#008080;color:white;padding:1rem;text-align:center;font-size:1.5rem;font-weight:700}.container{max-width:1000px;margin:2rem auto;padding:1rem;background:white;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,0.1)}h2{color:#008080}input,button,textarea{width:100%;padding:.7rem;margin:.5rem 0;border-radius:5px;border:1px solid #ccc;font-size:1rem}button{background:#008080;color:white;border:none;cursor:pointer;transition:.3s}button:hover{background:#006666}#map{width:100%;height:350px;margin:1rem 0;border-radius:10px}.points,.notifications{background:#e0f7f7;padding:1rem;border-radius:5px;margin:1rem 0;text-align:center;font-weight:500}.hidden{display:none}.tabs{display:flex;margin-bottom:1rem}.tab{flex:1;padding:.7rem;text-align:center;cursor:pointer;border-bottom:2px solid transparent;font-weight:500}.tab.active{border-bottom:2px solid #008080;color:#008080}.media-preview{margin:.5rem 0}.media-preview img,.media-preview video{max-width:100%;border-radius:5px}
+</style>
+</head>
+<body>
+<header>Reporting App Prototype</header>
+<div class="container">
+
+<!-- Login / Signup -->
+<div id="auth">
+<h2>Login or Signup</h2>
+<input type="email" id="email" placeholder="Email">
+<input type="text" id="userId" placeholder="Identification Number">
+<button onclick="login()">Login / Signup</button>
+<p id="authMsg" style="color:green;font-weight:500"></p>
+</div>
+
+<!-- Main App -->
+<div id="app" class="hidden">
+<div class="tabs">
+<div class="tab active" onclick="showSection('dashboard')">Dashboard</div>
+<div class="tab" onclick="showSection('submit')">Submit Report</div>
+<div class="tab" onclick="showSection('rewards')">Rewards</div>
+<div class="tab" onclick="logout()">Logout</div>
+</div>
+
+<div id="dashboard">
+<h2>Dashboard</h2>
+<div id="map"></div>
+<div class="points">Your Points: <span id="points">0</span></div>
+<div class="notifications" id="notifications">No new notifications.</div>
+<p>Click "Submit Report" to add a new report.</p>
+</div>
+
+<div id="submit" class="hidden">
+<h2>Submit a Report</h2>
+<input type="text" id="title" placeholder="Report Title">
+<textarea id="description" rows="4" placeholder="Describe the incident..."></textarea>
+<input type="file" id="media" accept="image/*,video/*" onchange="previewMedia()">
+<div class="media-preview" id="mediaPreview"></div>
+<input type="text" id="location" placeholder="Enter city or address">
+<button onclick="submitReport()">Submit Report</button>
+<p id="submitMsg" style="color:green;font-weight:500"></p>
+</div>
+
+<div id="rewards" class="hidden">
+<h2>Rewards</h2>
+<p>Your current points: <span id="rewardPoints">0</span></p>
+<ul>
+<li>50 points: 5% discount at petrol station</li>
+<li>100 points: Free coffee voucher</li>
+<li>200 points: 10% discount at local marts</li>
+</ul>
+</div>
+</div>
+</div>
+
+<script>
+// User system
+let map, currentUser=null;
+
+function login(){
+const email=document.getElementById('email').value.trim();
+const userId=document.getElementById('userId').value.trim();
+if(!email||!userId){alert("Enter email and ID");return;}
+let users=JSON.parse(localStorage.getItem('users')||'{}');
+if(!users[email]){users[email]={id:userId,points:0,reports:[],notifications:[]};localStorage.setItem('users',JSON.stringify(users));}
+currentUser=email;
+document.getElementById('auth').classList.add('hidden');
+document.getElementById('app').classList.remove('hidden');
+document.getElementById('authMsg').innerText="";
+initMap();
+updateDashboard();
+}
+
+function logout(){currentUser=null;document.getElementById('auth').classList.remove('hidden');document.getElementById('app').classList.add('hidden');document.getElementById('email').value="";document.getElementById('userId').value="";}
+
+function showSection(section){
+['dashboard','submit','rewards'].forEach(s=>document.getElementById(s).classList.add('hidden'));
+document.getElementById(section).classList.remove('hidden');
+document.querySelectorAll('.tab').forEach(tab=>tab.classList.remove('active'));
+event.target.classList.add('active');
+}
+
+// Map & Reports
+function initMap(){
+map = L.map('map').setView([6.9271, 79.8612],10); // Colombo
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+loadReports();
+}
+
+// Media preview
+function previewMedia(){
+const file=document.getElementById('media').files[0];const preview=document.getElementById('mediaPreview');preview.innerHTML='';if(!file)return;const url=URL.createObjectURL(file);if(file.type.startsWith('image/')){const img=document.createElement('img');img.src=url;preview.appendChild(img);}else if(file.type.startsWith('video/')){const v=document.createElement('video');v.src=url;v.controls=true;preview.appendChild(v);}
+}
+
+// Submit report
+function submitReport(){
+const title=document.getElementById('title').value.trim();
+const description=document.getElementById('description').value.trim();
+const location=document.getElementById('location').value.trim();
+if(!title||!description||!location){alert("Fill all fields");return;}
+
+// Simple geocoding using Nominatim API (free)
+fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(location)}`)
+.then(res=>res.json())
+.then(data=>{
+if(data.length===0){alert("Location not found"); return;}
+const lat=parseFloat(data[0].lat), lng=parseFloat(data[0].lon);
+let users=JSON.parse(localStorage.getItem('users')||'{}');
+let userData=users[currentUser];
+
+let repeated=userData.reports.some(r=>r.title===title && r.lat===lat && r.lng===lng);
+if(repeated){userData.notifications.push(`Repeated report detected: "${title}" at ${location}. Alerting authorities.`);}
+
+const report={title,description,lat,lng};
+userData.reports.push(report);
+addMarker(report);
+
+userData.points+=10;
+users[currentUser]=userData;
+localStorage.setItem('users',JSON.stringify(users));
+
+updateDashboard();
+document.getElementById('submitMsg').innerText="Report submitted!";
+document.getElementById('title').value="";document.getElementById('description').value="";document.getElementById('location').value="";document.getElementById('media').value="";document.getElementById('mediaPreview').innerHTML="";
+})
+.catch(()=>alert("Error fetching location"));
+}
+
+function addMarker(report){
+L.marker([report.lat,report.lng]).addTo(map).bindPopup(`<b>${report.title}</b><br>${report.description}`);
+}
+
+function loadReports(){
+if(!currentUser) return;
+const users=JSON.parse(localStorage.getItem('users')||'{}');
+const userData=users[currentUser];
+userData.reports.forEach(r=>addMarker(r));
+}
+
+function updateDashboard(){
+if(!currentUser) return;
+const users=JSON.parse(localStorage.getItem('users')||'{}');
+const userData=users[currentUser];
+document.getElementById('points').innerText=userData.points;
+document.getElementById('rewardPoints').innerText=userData.points;
+const notifDiv=document.getElementById('notifications');
+notifDiv.innerHTML=userData.notifications.length===0?"No new notifications.":userData.notifications.map(n=>`⚠️ ${n}`).join('<br>');
+}
+</script>
+</body>
+</html>
+
+
+
